@@ -1,0 +1,9 @@
+# Copia este archivo como .env y pega tus llaves. El .env NO se sube a GitHub.
+GEMINI_API_KEY=pega-aqui-tu-llave
+GEMINI_MODEL=gemini-3.1-flash-lite
+# Repositorio PUBLICO de prueba con issues sinteticos (se lee sin token)
+GITHUB_REPO=garoga11/n8ntest
+# Opcional: trazas en LangSmith
+LANGSMITH_TRACING=false
+LANGSMITH_API_KEY=
+LANGSMITH_PROJECT=proyecto-4-4
