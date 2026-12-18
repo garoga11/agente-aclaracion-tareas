@@ -20,6 +20,9 @@ LIMITES = {
     "registrar_dictamen": 1, "publicar_comentario": 1,
 }
 
+import json, pathlib
+_POLITICA = json.loads((pathlib.Path(__file__).resolve().parent.parent / "config" / "politica.json").read_text(encoding="utf-8"))
+LIMITES.update(_POLITICA["ajustable"]["limites_por_herramienta"])
 
 def redactar(texto):
     """FILTRADO DE DATOS PERSONALES: se aplica a cada resultado de herramienta ANTES de que lo lea el modelo.

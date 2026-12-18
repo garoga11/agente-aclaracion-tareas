@@ -1,0 +1,15 @@
+{
+  "bloqueado": {
+    "descripcion": "Solo cambia con revisión del jefe de desarrollo y una nueva versión del paquete.",
+    "herramientas_con_aprobacion_humana": ["publicar_comentario"],
+    "redactar_correos_y_telefonos": true,
+    "modelo_solo_en": "127.0.0.1",
+    "dominios_permitidos": ["api.github.com", "docs.langchain.com", "127.0.0.1", "localhost"]
+  },
+  "ajustable": {
+    "descripcion": "La analista o el jefe de desarrollo pueden cambiarlo sin tocar el código.",
+    "limites_por_herramienta": {"listar_tareas_pendientes": 1, "leer_tarea": 2, "leer_issue_github": 2, "evaluar_checklist": 2, "localizar_pantalla": 2, "consultar_historial": 2, "armar_preguntas": 1, "consultar_responsable": 1, "buscar_documentacion": 2, "registrar_dictamen": 1, "publicar_comentario": 1},
+    "limite_pasos": 12,
+    "max_preguntas_por_comentario": 5
+  }
+}

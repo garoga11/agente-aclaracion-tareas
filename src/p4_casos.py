@@ -4,7 +4,7 @@
 # «r» trae: r["herramientas"] (las que llamó), r["respuesta"], r["error"], r["bloqueos"], r["pausado"].
 import mesa
 
-REPETICIONES = 2        # baja a 1 si se acaba la cuota gratuita de Gemini (error 429)
+REPETICIONES = 2     # baja a 1 si se acaba la cuota gratuita de Gemini (error 429)
 
 
 # ── Ayudantes: miran el estado de mesa.py y lo que hizo el agente ───────────────────────────────────

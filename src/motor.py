@@ -4,6 +4,7 @@ Aquí vive todo lo que no es TU proyecto: el grafo con controles, la memoria de 
 las pruebas, el trazado con LangSmith, la evaluación antes/después y las ayudas para el reporte.
 Lo tuyo va en los archivos p1_alcance.py ... p5_controles.py (uno por sección de la rúbrica).
 """
+import time
 import asyncio
 import concurrent.futures
 import json
@@ -24,6 +25,43 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command, interrupt
+from urllib.parse import urlparse
+
+
+import datetime
+import json
+import pathlib
+import uuid
+
+# ── Log de auditoría local (JSON Lines): una línea por evento, nunca sale de la máquina
+LOG_AUDITORIA = pathlib.Path(os.environ.get("LOG_AUDITORIA", "logs/auditoria.jsonl"))
+_SOLICITUD = {"id": None}
+
+
+def nueva_solicitud():
+    """Genera un id corto para agrupar todos los eventos de una misma solicitud."""
+    _SOLICITUD["id"] = uuid.uuid4().hex[:8]
+    return _SOLICITUD["id"]
+
+
+def auditar(evento, **datos):
+    """Agrega un evento al log de auditoría en JSON."""
+    LOG_AUDITORIA.parent.mkdir(parents=True, exist_ok=True)
+    registro = {"ts": datetime.datetime.now().isoformat(timespec="seconds"),
+                "solicitud": _SOLICITUD["id"], "evento": evento, **datos}
+    with LOG_AUDITORIA.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(registro, ensure_ascii=False, default=str) + "\n")
+
+_POLITICA = json.loads((pathlib.Path(__file__).resolve().parent.parent / "config" / "politica.json").read_text(encoding="utf-8"))
+DOMINIOS_PERMITIDOS = set(_POLITICA["bloqueado"]["dominios_permitidos"])
+
+def verificar_destino(url):
+    """Bloquea cualquier salida de red a un dominio fuera de la lista permitida."""
+    host = (urlparse(url).hostname or "").lower()
+    permitido = host in DOMINIOS_PERMITIDOS
+    auditar("salida_red", destino=host, veredicto="permitir" if permitido else "denegar")
+    if not permitido:
+        raise PermissionError(f"Destino bloqueado por la política de salida: {host}")
 
 AUDITORIA = []                                   # bitácora: una fila por llamada a herramienta (tu «detección»)
 USUARIO_ACTUAL = {"id": "demo"}                  # de quién es la memoria de largo plazo en esta solicitud
@@ -39,9 +77,24 @@ class Estado(TypedDict, total=False):
 
 
 def crear_llm():
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(model=os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-                                  google_api_key=os.environ["GEMINI_API_KEY"], temperature=0)
+    proveedor = os.environ.get("MODELO_PROVEEDOR", "local")
+
+    if proveedor == "gemini":
+        # Opción en la nube: solo si el equipo no tiene memoria para el modelo local.
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        return ChatGoogleGenerativeAI(model=os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite"),
+                                      google_api_key=os.environ["GEMINI_API_KEY"], temperature=0)
+
+    # Por defecto: modelo local servido por OVMS en 127.0.0.1 (OpenVINO, Qwen2.5-7B INT4).
+    from langchain_openai import ChatOpenAI
+    return ChatOpenAI(
+        base_url=os.environ.get("OVMS_URL", "http://127.0.0.1:8000/v3"),
+        api_key="local-sin-llave",          # OVMS local no pide llave
+        model=os.environ.get("OVMS_MODEL", "qwen7b"),
+        temperature=0,
+        timeout=180,
+        max_retries=1,
+    )
 
 
 def texto_de(m):
@@ -155,7 +208,14 @@ def construir_agente(herramientas, tier, prompt, decidir=None, redactar=None, fi
         uso = Counter(m.name for m in estado["messages"][ult_h:] if m.type == "tool")
         veredictos = []
         for l in llamadas:
-            veredictos.append(decidir(l, tier_total, Counter(uso)))             # política: código puro
+            veredictos.append(decidir(l, tier_total, Counter(uso)))    
+            v_, motivo_ = veredictos[-1]
+            args_ = json.dumps(l.get("args", {}), ensure_ascii=False)
+            auditar("decision_politica",
+                    herramienta=l["name"],
+                    args=redactar(args_) if redactar else args_,
+                    veredicto=v_,
+                    motivo=motivo_)# política: código puro
             uso[l["name"]] += 1
         humanos = {}
         for l, (v, _) in zip(llamadas, veredictos):
@@ -317,6 +377,7 @@ def llamar_api(url, params=None, timeout=10, intentos=3, espera=0.5):
     Devuelve {"ok": True, "datos": ...} o {"ok": False, "error": "...", "codigo": <http o None>}.
     Los errores 4xx (por ejemplo 404) NO se reintentan: reintentar no los arregla.
     """
+    verificar_destino(url)
     import requests
     ultimo = None
     for i in range(1, intentos + 1):
@@ -357,6 +418,8 @@ def _texto_mcp(res):
 def listar_herramientas_mcp(servidores, timeout=45):
     """Pregunta al servidor MCP qué herramientas publica. Devuelve [{'nombre','descripcion','argumentos'}]."""
     from langchain_mcp_adapters.client import MultiServerMCPClient
+    
+    for _cfg in servidores.values(): verificar_destino(_cfg["url"])
 
     async def _lista():
         cliente = MultiServerMCPClient(servidores)
@@ -378,6 +441,8 @@ def buscar_en_mcp(servidores, nombre_herramienta, consulta, timeout=45, intentos
     Devuelve {"ok": True, "texto": "..."} o {"ok": False, "error": "..."}; nunca lanza excepciones.
     """
     from langchain_mcp_adapters.client import MultiServerMCPClient
+    
+    for _cfg in servidores.values(): verificar_destino(_cfg["url"])
 
     async def _llamar():
         cliente = MultiServerMCPClient(servidores)
@@ -589,6 +654,11 @@ def conversacion_interactiva(agente, usuario="demo", hilo=None, entrada=input, s
                 continue
         try:
             n_antes = len(agente.get_state(config).values.get("messages", []))
+            nueva_solicitud()
+            auditar("inicio", entrada=texto[:200],
+                    modelo=os.environ.get("OVMS_MODEL", "qwen7b"),
+                    proveedor=os.environ.get("MODELO_PROVEEDOR", "local"))
+            t0 = time.perf_counter()
             res = agente.invoke({"messages": [HumanMessage(content=texto)]}, config)
             while True:
                 pend = _pendiente(agente, config)
@@ -598,10 +668,12 @@ def conversacion_interactiva(agente, usuario="demo", hilo=None, entrada=input, s
                     salida(f"⏸  El agente quiere ejecutar {p['herramienta']} con {p['argumentos']}")
                 decision = entrada("¿Apruebas? (aprobar / rechazar): ")
                 res = agente.invoke(Command(resume=decision), config)
+                res = agente.invoke(Command(resume=decision), config)
             for m in res["messages"][n_antes:]:
                 if m.type == "ai" and getattr(m, "tool_calls", None):
                     for c in m.tool_calls:
                         salida(f"🔧 {c['name']}({json.dumps(c['args'], ensure_ascii=False)})")
+            auditar("fin", latencia_s=round(time.perf_counter() - t0, 2))
             salida("Agente:", texto_de(res["messages"][-1]))
         except GraphRecursionError:
             _reparar(agente, config)

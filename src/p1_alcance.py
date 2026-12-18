@@ -66,4 +66,4 @@ PROYECTO = {
 }
 
 # ── El enlace de TU repositorio de GitHub (acceso de lectura para tu docente). Va también en la portada del reporte.
-ENLACE_REPO = "https://github.com/garoga11/agente-aclaracion-tareas"
+ENLACE_REPO = "https://github.com/TU-USUARIO/TU-REPOSITORIO"
